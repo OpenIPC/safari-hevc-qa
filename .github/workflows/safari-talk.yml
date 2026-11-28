@@ -126,7 +126,9 @@ jobs:
           ./venv/bin/python -m pip install 'selenium>=4.20' aiohttp aiortc
       - name: Stub camera and share host
         run: |
-          nohup ./venv/bin/python -u tools/talk-stub.py --webui webui --cert talk.pem --key talk.key > stub.log 2>&1 &
+          # Root for port 443 on 127.0.0.1: macOS lets an unprivileged process
+          # bind a low port only on the wildcard address.
+          sudo nohup ./venv/bin/python -u tools/talk-stub.py --webui webui --cert talk.pem --key talk.key > stub.log 2>&1 &
           for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/stub/state >/dev/null && break; sleep 0.5; done
           # Through the trusted certificate, as Safari will see it.
           curl -sS -o /dev/null -w 'talk window: %{http_code}\n' https://talk.share.openipc.cloud/
