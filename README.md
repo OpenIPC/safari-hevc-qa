@@ -83,6 +83,40 @@ Mac, which these hosted runners are not.
 To re-record or record a different configuration, point `tools/record.py` (the
 capture script) at any majestic camera's `/ws/video?stream=0`.
 
+## Talk through the talk window (majestic-webui#762)
+
+A browser gives a microphone only to a secure page, and most cameras serve
+plain HTTP. The WebUI's answer is a popup on `https://talk.share.openipc.cloud/`
+that holds the microphone and talks to the camera directly, while the
+camera's page only carries the signalling (`preview-talk-relay.js` in the
+WebUI, `sharerelay/static/talk.js` in OpenIPC/website). Whether Safari makes
+such a popup a secure context, gives it a microphone, and lets it reach a
+camera on the local network is what `safari-talk.yml` asks:
+
+- **The camera's page** is `web/talk/opener.html`. It runs over plain HTTP on
+  the runner's own network address, so Safari treats it as insecure, and it
+  loads the WebUI's real module.
+- **The talk window** is the website's real share handlers, built for macOS.
+  The talk host name points at the runner and its certificate is trusted in
+  the System keychain.
+- **The camera** is `tools/talk-stub.py`: an aiortc peer that answers two-way,
+  as majestic does, and counts the audio frames that arrive.
+- **The driver** is `run-talk.py`. It clicks Talk, presses Start in the window,
+  turns Talk off, turns it on again (remembered, so it starts by itself), and
+  closes the window the way a person does.
+
+The microphone is Safari's mock capture device, with its prompt turned off
+(WebKit preferences written with `defaults`), so the real permission prompt
+is not exercised.
+
+**Measured on Safari 27.2, macOS 15.8.2:**
+- The window is a secure context with `getUserMedia` and keeps its opener.
+- It says Talking about 2 s after Start, and the camera stand-in receives
+  about 50 audio frames a second.
+- Talk off closes the window and the socket.
+- The remembered camera starts by itself.
+- Closing the window is noticed by the camera page, and its socket is closed.
+
 ## The timed-metadata track probe
 
 A second question this harness answers, on the same runners and with the same
