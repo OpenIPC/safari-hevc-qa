@@ -94,7 +94,9 @@ def main():
         if not p0["available"]:
             fails.append("the talk relay is not offered on the plain-HTTP page")
 
-        # 2. A real click on Talk.
+        # 2. A real click on Talk. Frames are counted from here, not from
+        # whatever the stand-in received before this run.
+        frames0 = stub()["frames"]
         driver.find_element(By.ID, "talk").click()
         popup = wait(lambda: next((h for h in driver.window_handles if h != page), None), 10)
         if not popup:
@@ -132,8 +134,8 @@ def main():
         driver.switch_to.window(page)
         p1 = driver.execute_script("return window.__talk()")
         say("talking", page=p1, stub=s1)
-        if s1["frames"] < 10 * TALK_S:
-            fails.append("the camera received %d audio frames in %d s" % (s1["frames"], TALK_S))
+        if s1["frames"] - frames0 < 10 * TALK_S:
+            fails.append("the camera received %d audio frames in %d s" % (s1["frames"] - frames0, TALK_S))
         if p1["label"] != "Talking":
             fails.append("the camera page says %r while the window talks" % p1["label"])
 
@@ -161,6 +163,9 @@ def main():
         if not auto:
             fails.append("the remembered camera did not start by itself: %r" % w.get("status"))
         time.sleep(3)
+        second = stub()["frames"] - frames_before
+        if second < 10 * 3:
+            fails.append("the second session's camera received %d audio frames in 3 s" % second)
         driver.close()  # the person closes the window
         driver.switch_to.window(page)
         off = wait(lambda: not driver.execute_script("return window.__talk()")["active"], 5)

@@ -23,6 +23,12 @@ on:
         required: false
         default: "share-talk-relay"
 
+# The job builds and runs code from the two refs it is given. Nothing it runs
+# needs to write anywhere, so the token can only read, and no checkout keeps
+# it on disk for that code to find.
+permissions:
+  contents: read
+
 jobs:
   talk:
     runs-on: macos-15
@@ -32,13 +38,17 @@ jobs:
       WEBSITE_REF: ${{ github.event.inputs.website_ref || 'share-talk-relay' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: OpenIPC/majestic-webui
           ref: ${{ env.WEBUI_REF }}
           path: webui
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: OpenIPC/website
           ref: ${{ env.WEBSITE_REF }}
           path: website
