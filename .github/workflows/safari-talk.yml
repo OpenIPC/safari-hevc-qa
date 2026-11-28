@@ -49,8 +49,32 @@ jobs:
           cache-dependency-path: website/service/go.sum
       - name: Share role
         run: |
-          (cd website/service && go build -o "$GITHUB_WORKSPACE/openipc" ./cmd/openipc)
-          nohup ./openipc serve --role share --listen 127.0.0.1:3004 > share.log 2>&1 &
+          # The share role's own handlers, mounted the way the service mounts
+          # them. The service binary itself builds only for Linux (its firmware
+          # package reads atime the Linux way); the share package does not need
+          # that, and this is the code that serves the talk window.
+          mkdir -p website/service/cmd/sharetalk
+          cat > website/service/cmd/sharetalk/main.go <<'EOF'
+          package main
+
+          import (
+          	"log/slog"
+          	"net/http"
+
+          	"github.com/OpenIPC/website/service/internal/sharerelay"
+          )
+
+          func main() {
+          	h := &sharerelay.Hub{Log: slog.Default(), OriginPatterns: []string{"*"}}
+          	mux := http.NewServeMux()
+          	for k, v := range sharerelay.Handlers(h, sharerelay.ICE{}) {
+          		mux.Handle(k, v)
+          	}
+          	panic(http.ListenAndServe("127.0.0.1:3004", mux))
+          }
+          EOF
+          (cd website/service && go build -o "$GITHUB_WORKSPACE/sharetalk" ./cmd/sharetalk)
+          nohup ./sharetalk > share.log 2>&1 &
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:3004/up && break; sleep 0.5; done
       - name: Safari version
         run: |
