@@ -17,11 +17,11 @@ on:
       webui_ref:
         description: "OpenIPC/majestic-webui ref with preview-talk-relay.js"
         required: false
-        default: "webui-762-talk-on-http"
+        default: "master"
       website_ref:
         description: "OpenIPC/website ref with the talk window"
         required: false
-        default: "share-talk-relay"
+        default: "master"
 
 # The job builds and runs code from the two refs it is given. Nothing it runs
 # needs to write anywhere, so the token can only read, and no checkout keeps
@@ -34,8 +34,8 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     env:
-      WEBUI_REF: ${{ github.event.inputs.webui_ref || 'webui-762-talk-on-http' }}
-      WEBSITE_REF: ${{ github.event.inputs.website_ref || 'share-talk-relay' }}
+      WEBUI_REF: ${{ github.event.inputs.webui_ref || 'master' }}
+      WEBSITE_REF: ${{ github.event.inputs.website_ref || 'master' }}
     steps:
       - uses: actions/checkout@v4
         with:
