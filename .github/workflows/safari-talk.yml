@@ -1,0 +1,163 @@
+name: Safari talk window
+
+# Talk on a plain-HTTP camera page through the talk window
+# (OpenIPC/majestic-webui#762), in real Safari: the WebUI's real
+# preview-talk-relay.js on an http:// page, the website's real share role
+# serving the window on https://talk.share.openipc.cloud (name pointed here,
+# certificate trusted on the runner), and an aiortc peer standing in for the
+# camera's /ws/webrtc and counting the audio that arrives. run-talk.py drives
+# it; tools/talk-stub.py is the stand-in.
+
+on:
+  push:
+    branches: [talk-window]
+    paths: [run-talk.py, tools/talk-stub.py, "web/talk/**", .github/workflows/safari-talk.yml]
+  workflow_dispatch:
+    inputs:
+      webui_ref:
+        description: "OpenIPC/majestic-webui ref with preview-talk-relay.js"
+        required: false
+        default: "master"
+      website_ref:
+        description: "OpenIPC/website ref with the talk window"
+        required: false
+        default: "master"
+
+# The job builds and runs code from the two refs it is given. Nothing it runs
+# needs to write anywhere, so the token can only read, and no checkout keeps
+# it on disk for that code to find.
+permissions:
+  contents: read
+
+jobs:
+  talk:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      WEBUI_REF: ${{ github.event.inputs.webui_ref || 'master' }}
+      WEBSITE_REF: ${{ github.event.inputs.website_ref || 'master' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          repository: OpenIPC/majestic-webui
+          ref: ${{ env.WEBUI_REF }}
+          path: webui
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          repository: OpenIPC/website
+          ref: ${{ env.WEBSITE_REF }}
+          path: website
+          sparse-checkout: service
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: website/service/go.mod
+          cache-dependency-path: website/service/go.sum
+      - name: Share role
+        run: |
+          # The share role's own handlers, mounted the way the service mounts
+          # them. The service binary itself builds only for Linux (its firmware
+          # package reads atime the Linux way); the share package does not need
+          # that, and this is the code that serves the talk window.
+          mkdir -p website/service/cmd/sharetalk
+          cat > website/service/cmd/sharetalk/main.go <<'EOF'
+          package main
+
+          import (
+          	"log/slog"
+          	"net/http"
+
+          	"github.com/OpenIPC/website/service/internal/sharerelay"
+          )
+
+          func main() {
+          	h := &sharerelay.Hub{Log: slog.Default(), OriginPatterns: []string{"*"}}
+          	mux := http.NewServeMux()
+          	for k, v := range sharerelay.Handlers(h, sharerelay.ICE{}) {
+          		mux.Handle(k, v)
+          	}
+          	panic(http.ListenAndServe("127.0.0.1:3004", mux))
+          }
+          EOF
+          (cd website/service && go build -o "$GITHUB_WORKSPACE/sharetalk" ./cmd/sharetalk)
+          nohup ./sharetalk > share.log 2>&1 &
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:3004/up && break; sleep 0.5; done
+      - name: Safari version
+        run: |
+          defaults read /Applications/Safari.app/Contents/Info.plist CFBundleShortVersionString || true
+          sw_vers
+      - name: Enable Safari WebDriver
+        run: sudo safaridriver --enable
+      - name: Safari media capture settings (best effort, read back)
+        run: |
+          # Mock capture devices, and no prompt for them: WebKit's preferences,
+          # under each name Safari has stored them by. Whatever does not take
+          # is visible in the read-back and in the run's verdict.
+          for dom in com.apple.Safari "$HOME/Library/Containers/com.apple.Safari/Data/Library/Preferences/com.apple.Safari"; do
+            for k in WebKitMockCaptureDevicesEnabled WebKit2MockCaptureDevicesEnabled \
+                     com.apple.Safari.ContentPageGroupIdentifier.WebKit2MockCaptureDevicesEnabled \
+                     WebKitPreferences.mockCaptureDevicesEnabled IncludeDevelopMenu; do
+              defaults write "$dom" "$k" -bool true 2>&1 || true
+            done
+            for k in WebKitMockCaptureDevicesPromptEnabled WebKit2MockCaptureDevicesPromptEnabled \
+                     com.apple.Safari.ContentPageGroupIdentifier.WebKit2MockCaptureDevicesPromptEnabled \
+                     WebKitPreferences.mockCaptureDevicesPromptEnabled; do
+              defaults write "$dom" "$k" -bool false 2>&1 || true
+            done
+            echo "== $dom"; defaults read "$dom" 2>&1 | grep -i -E "mock|develop" || true
+          done
+      - name: Certificate and name for talk.share.openipc.cloud
+        run: |
+          cat > talk.cnf <<'EOF'
+          [req]
+          distinguished_name = dn
+          x509_extensions = ext
+          prompt = no
+          [dn]
+          CN = talk.share.openipc.cloud
+          [ext]
+          subjectAltName = DNS:talk.share.openipc.cloud
+          basicConstraints = critical, CA:FALSE
+          keyUsage = critical, digitalSignature, keyEncipherment
+          extendedKeyUsage = serverAuth
+          EOF
+          openssl req -x509 -newkey rsa:2048 -nodes -days 7 -keyout talk.key -out talk.pem -config talk.cnf
+          sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain talk.pem
+          echo "127.0.0.1 talk.share.openipc.cloud" | sudo tee -a /etc/hosts
+          sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true
+      - name: Python
+        run: |
+          python3 -m venv venv
+          ./venv/bin/python -m pip install --upgrade pip
+          ./venv/bin/python -m pip install 'selenium>=4.20' aiohttp aiortc
+      - name: Stub camera and share host
+        run: |
+          # Root for port 443 on 127.0.0.1: macOS lets an unprivileged process
+          # bind a low port only on the wildcard address.
+          sudo nohup ./venv/bin/python -u tools/talk-stub.py --webui webui --cert talk.pem --key talk.key > stub.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8080/stub/state >/dev/null && break; sleep 0.5; done
+          # Through the trusted certificate, as Safari will see it.
+          curl -sS -o /dev/null -w 'talk window: %{http_code}\n' https://talk.share.openipc.cloud/
+          curl -sSI https://talk.share.openipc.cloud/ | grep -i -E 'content-security|permissions' || true
+      - name: Drive Safari
+        run: |
+          # An address that is not loopback, so Safari treats the camera page as
+          # insecure, as it does a camera's.
+          IP=$(python3 -c 'import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); print(s.getsockname()[0])')
+          echo "camera page: http://$IP:8080/opener.html"
+          ./venv/bin/python run-talk.py "http://$IP:8080/opener.html" 6
+      - name: Logs
+        if: always()
+        run: |
+          echo "== stub"; cat stub.log || true
+          echo "== share role"; cat share.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: talk-shots
+          path: shots/
+          if-no-files-found: ignore
